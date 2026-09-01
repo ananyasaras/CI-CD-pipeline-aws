@@ -1,0 +1,105 @@
+name: Build, Test, Deploy to AWS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: ap-south-1
+  CODEDEPLOY_APP: cloud-portfolio-app
+  CODEDEPLOY_GROUP: cloud-portfolio-dg
+  S3_BUCKET: cloud-portfolio-deployments   # must exist already
+  PACKAGE_KEY: builds/${{ github.sha }}.zip
+
+jobs:
+  # ---------------------------------------------------------------------
+  # 1. Build & test — runs on every push and PR
+  # ---------------------------------------------------------------------
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -r app/requirements.txt
+          pip install pytest
+
+      - name: Run tests
+        run: pytest tests/ -v
+
+      - name: Lint (fail build on syntax errors)
+        run: python -m py_compile app/app.py
+
+  # ---------------------------------------------------------------------
+  # 2. Deploy — only on push to main, and only if tests passed
+  # ---------------------------------------------------------------------
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # for OIDC -> AWS role assumption
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC, no long-lived secrets)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Package deployment artifact
+        run: |
+          zip -r ../package.zip app appspec.yml scripts
+          mv ../package.zip package.zip
+
+      - name: Upload artifact to S3
+        run: |
+          aws s3 cp package.zip "s3://${{ env.S3_BUCKET }}/${{ env.PACKAGE_KEY }}"
+
+      - name: Create CodeDeploy deployment
+        id: deploy
+        run: |
+          DEPLOYMENT_ID=$(aws deploy create-deployment \
+            --application-name "${{ env.CODEDEPLOY_APP }}" \
+            --deployment-group-name "${{ env.CODEDEPLOY_GROUP }}" \
+            --s3-location bucket="${{ env.S3_BUCKET }}",key="${{ env.PACKAGE_KEY }}",bundleType=zip \
+            --description "GitHub Actions deploy: ${{ github.sha }}" \
+            --query 'deploymentId' --output text)
+          echo "deployment_id=$DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"
+          echo "Started deployment $DEPLOYMENT_ID"
+
+      - name: Wait for deployment to finish
+        id: wait
+        run: |
+          aws deploy wait deployment-successful \
+            --deployment-id "${{ steps.deploy.outputs.deployment_id }}"
+
+      # This step only runs if the wait step above failed (deployment
+      # failed or timed out). The deployment group also has
+      # auto_rollback_configuration enabled server-side (see codedeploy
+      # setup notes in README), so this is a belt-and-suspenders explicit
+      # rollback for visibility in the Actions log.
+      - name: Roll back on failure
+        if: failure() && steps.deploy.outputs.deployment_id != ''
+        run: |
+          echo "Deployment failed — CodeDeploy auto-rollback should already be reverting."
+          echo "Confirming rollback status:"
+          aws deploy get-deployment \
+            --deployment-id "${{ steps.deploy.outputs.deployment_id }}" \
+            --query 'deploymentInfo.{status:status,rollbackInfo:rollbackInfo}'
+          exit 1
+
+      - name: Deployment summary
+        if: success()
+        run: echo "Deployed ${{ github.sha }} successfully to ${{ env.CODEDEPLOY_GROUP }}"
