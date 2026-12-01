@@ -41,7 +41,7 @@ push to main
   deploy is caught on the first instance before it reaches the rest of the
   fleet.
 - **Deploys onto real infrastructure.** The deployment group targets the
-  Auto Scaling Group from the [`terraform-aws-infra`](../terraform-aws-infra)
+  Auto Scaling Group from the [`terraform-aws-infra`](https://github.com/ananyasaras/terraform-aws)
   project, so this pipeline is deploying into infra that's also
   version-controlled — the two projects compose into a full
   provision → deploy lifecycle even though they're kept separate.
