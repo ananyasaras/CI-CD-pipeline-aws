@@ -6,22 +6,17 @@ its health check.
 
 ## Pipeline flow
 
-```
-push to main
-     │
-     ▼
-┌─────────┐    ┌──────────────┐    ┌───────────────┐    ┌──────────────────┐
-│  Build   │───▶│  Test (pytest)│───▶│ Package + push │───▶│ CodeDeploy deploy │
-│          │    │               │    │ to S3           │    │ (one-at-a-time)   │
-└─────────┘    └──────────────┘    └───────────────┘    └─────────┬────────┘
-                                                                     │
-                                                    ┌────────────────┴────────────────┐
-                                                    │                                  │
-                                             health check passes              health check fails
-                                                    │                                  │
-                                                    ▼                                  ▼
-                                            deployment marked                  automatic rollback
-                                               successful                    to last good revision
+```mermaid
+flowchart TD
+    PUSH([push to main]) --> TEST[Test job<br/>pytest + syntax check]
+    TEST -->|tests fail| STOP([Stop: nothing reaches AWS])
+    TEST -->|tests pass| OIDC[Assume IAM role via OIDC<br/>no stored access keys]
+    OIDC --> PKG[Package app + appspec + scripts]
+    PKG --> S3[(Upload to S3)]
+    S3 --> CD[CodeDeploy deployment<br/>one instance at a time]
+    CD --> HC{ValidateService<br/>health check}
+    HC -->|passes| OK([Deployment successful])
+    HC -->|fails| RB([Automatic rollback<br/>to last good revision])
 ```
 
 ## What makes this a real pipeline, not just "run a script on push"
