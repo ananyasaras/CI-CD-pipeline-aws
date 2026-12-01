@@ -4,6 +4,8 @@ Automated build → test → deploy pipeline for a sample app, using GitHub
 Actions and AWS CodeDeploy, with automatic rollback if a deployment fails
 its health check.
 
+[![Build, Test, Deploy to AWS](https://github.com/ananyasaras/CI-CD-pipeline-aws/actions/workflows/deploy.yml/badge.svg)](https://github.com/ananyasaras/CI-CD-pipeline-aws/actions/workflows/deploy.yml)
+
 ## Pipeline flow
 
 ```mermaid
